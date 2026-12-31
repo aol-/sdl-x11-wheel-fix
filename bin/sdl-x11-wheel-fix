@@ -1,0 +1,181 @@
+#!/bin/sh
+# sdl-x11-wheel-fix — Preload wrapper for libx11_wheel_fix.so
+# License: GPL-3.0-or-later
+
+set -eu
+
+VERSION="1.0.0"
+
+resolve_script_dir() {
+    target="$0"
+    if command -v readlink >/dev/null 2>&1; then
+        resolved="$(readlink -f "$target" 2>/dev/null || true)"
+        if [ -n "$resolved" ]; then
+            target="$resolved"
+        fi
+    fi
+    CDPATH='' cd -- "$(dirname -- "$target")" && pwd
+}
+
+SCRIPT_DIR="$(resolve_script_dir)"
+
+resolve_lib_path() {
+    if [ -n "${SDL_X11_WHEEL_FIX_LIB:-}" ] && [ -r "$SDL_X11_WHEEL_FIX_LIB" ]; then
+        printf '%s\n' "$SDL_X11_WHEEL_FIX_LIB"
+        return 0
+    fi
+    for candidate in \
+        "$SCRIPT_DIR/../lib/sdl-x11-wheel-fix/libx11_wheel_fix.so" \
+        "$SCRIPT_DIR/../build/libx11_wheel_fix.so" \
+        "${HOME:-}/.local/lib/sdl-x11-wheel-fix/libx11_wheel_fix.so" \
+        "/usr/local/lib/sdl-x11-wheel-fix/libx11_wheel_fix.so" \
+        "/usr/lib/sdl-x11-wheel-fix/libx11_wheel_fix.so"
+    do
+        if [ -r "$candidate" ]; then
+            if command -v readlink >/dev/null 2>&1; then
+                readlink -f "$candidate" 2>/dev/null || printf '%s\n' "$candidate"
+            else
+                printf '%s\n' "$candidate"
+            fi
+            return 0
+        fi
+    done
+    return 1
+}
+
+usage() {
+    cat <<'EOF'
+Usage:
+  sdl-x11-wheel-fix [--debug] [--] <command> [args...]
+  sdl-x11-wheel-fix status [--json]
+  sdl-x11-wheel-fix --print-lib
+  sdl-x11-wheel-fix --version
+  sdl-x11-wheel-fix --help
+
+Wraps an X11/XWayland game or SDL2/SDL3 application with libx11_wheel_fix.so
+in LD_PRELOAD (preserving existing LD_PRELOAD entries such as Steam's
+gameoverlayrenderer.so and gamemoderun's libgamemodeauto.so.0).
+
+Environment variables:
+  SDL_X11_WHEEL_FIX=0            Disable clamping (passthrough mode)
+  SDL_X11_WHEEL_FIX_MAX_MINOR=N  Clamp XI2 minor version to N (default: 0)
+  SDL_X11_WHEEL_FIX_DEBUG=1      Log dlopen/XIQueryVersion clamps to stderr
+  SDL_X11_WHEEL_FIX_LIB=/path    Override path to libx11_wheel_fix.so
+EOF
+}
+
+print_status() {
+    json_mode="$1"
+    lib_path=""
+    lib_exists="false"
+    has_libxi="false"
+    if lib_path="$(resolve_lib_path)"; then
+        lib_exists="true"
+        if command -v readelf >/dev/null 2>&1; then
+            if readelf -d "$lib_path" 2>/dev/null | grep -Fq "libXi.so.6"; then
+                has_libxi="true"
+            fi
+        fi
+    fi
+
+    if [ "$json_mode" = "1" ]; then
+        printf '{"version":"%s","lib_path":"%s","lib_exists":%s,"dt_needed_libxi":%s,"enabled":%s}\n' \
+            "$VERSION" \
+            "$lib_path" \
+            "$lib_exists" \
+            "$has_libxi" \
+            "$([ "${SDL_X11_WHEEL_FIX:-1}" = "0" ] && printf 'false' || printf 'true')"
+    else
+        printf 'sdl-x11-wheel-fix %s\n' "$VERSION"
+        printf '  library:         %s\n' "${lib_path:-<not found>}"
+        printf '  exists:          %s\n' "$lib_exists"
+        printf '  DT_NEEDED libXi: %s\n' "$has_libxi"
+    fi
+
+    if [ "$lib_exists" = "true" ]; then
+        return 0
+    fi
+    return 1
+}
+
+if [ $# -eq 0 ]; then
+    usage >&2
+    exit 2
+fi
+
+DEBUG_FLAG=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        -V|--version)
+            printf 'sdl-x11-wheel-fix %s\n' "$VERSION"
+            exit 0
+            ;;
+        --print-lib)
+            if ! resolve_lib_path; then
+                printf 'sdl-x11-wheel-fix: libx11_wheel_fix.so not found\n' >&2
+                exit 1
+            fi
+            exit 0
+            ;;
+        status|--status)
+            shift
+            json_mode=0
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --json) json_mode=1 ;;
+                    *)
+                        printf 'sdl-x11-wheel-fix: unknown status option: %s\n' "$1" >&2
+                        exit 2
+                        ;;
+                esac
+                shift
+            done
+            print_status "$json_mode"
+            exit $?
+            ;;
+        --debug)
+            DEBUG_FLAG=1
+            shift
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            printf 'sdl-x11-wheel-fix: unknown option: %s\n' "$1" >&2
+            exit 2
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+if [ $# -eq 0 ]; then
+    printf 'sdl-x11-wheel-fix: missing command to execute\n' >&2
+    usage >&2
+    exit 2
+fi
+
+if ! LIB_PATH="$(resolve_lib_path)"; then
+    printf 'sdl-x11-wheel-fix: libx11_wheel_fix.so not found (run install.sh or make)\n' >&2
+    exit 1
+fi
+
+case ":${LD_PRELOAD:-}:" in
+    *":$LIB_PATH:"*) ;;
+    *) LD_PRELOAD="$LIB_PATH${LD_PRELOAD:+:$LD_PRELOAD}" ;;
+esac
+export LD_PRELOAD
+
+if [ "$DEBUG_FLAG" = "1" ]; then
+    SDL_X11_WHEEL_FIX_DEBUG=1
+    export SDL_X11_WHEEL_FIX_DEBUG
+fi
+
+exec "$@"
