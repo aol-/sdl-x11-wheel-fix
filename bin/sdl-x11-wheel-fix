@@ -4,7 +4,7 @@
 
 set -eu
 
-VERSION="1.0.0"
+VERSION="1.1.0"
 
 resolve_script_dir() {
     target="$0"
@@ -57,9 +57,9 @@ in LD_PRELOAD (preserving existing LD_PRELOAD entries such as Steam's
 gameoverlayrenderer.so and gamemoderun's libgamemodeauto.so.0).
 
 Environment variables:
-  SDL_X11_WHEEL_FIX=0            Disable clamping (passthrough mode)
-  SDL_X11_WHEEL_FIX_MAX_MINOR=N  Clamp XI2 minor version to N (default: 0)
-  SDL_X11_WHEEL_FIX_DEBUG=1      Log dlopen/XIQueryVersion clamps to stderr
+  SDL_X11_WHEEL_FIX=0            Disable shim (pure passthrough mode)
+  SDL_X11_WHEEL_FIX_MAX_MINOR=N  Optional: clamp XI2 minor version to N (default: unclamped / native 2.1+)
+  SDL_X11_WHEEL_FIX_DEBUG=1      Log dlopen proxy, XIScrollClass strip, and wheel flag events to stderr
   SDL_X11_WHEEL_FIX_LIB=/path    Override path to libx11_wheel_fix.so
 EOF
 }
@@ -68,28 +68,35 @@ print_status() {
     json_mode="$1"
     lib_path=""
     lib_exists="false"
+    has_libx11="false"
     has_libxi="false"
     if lib_path="$(resolve_lib_path)"; then
         lib_exists="true"
         if command -v readelf >/dev/null 2>&1; then
-            if readelf -d "$lib_path" 2>/dev/null | grep -Fq "libXi.so.6"; then
+            dyn_out="$(readelf -d "$lib_path" 2>/dev/null || true)"
+            if printf '%s\n' "$dyn_out" | grep -Fq "libX11.so.6"; then
+                has_libx11="true"
+            fi
+            if printf '%s\n' "$dyn_out" | grep -Fq "libXi.so.6"; then
                 has_libxi="true"
             fi
         fi
     fi
 
     if [ "$json_mode" = "1" ]; then
-        printf '{"version":"%s","lib_path":"%s","lib_exists":%s,"dt_needed_libxi":%s,"enabled":%s}\n' \
+        printf '{"version":"%s","lib_path":"%s","lib_exists":%s,"dt_needed_libx11":%s,"dt_needed_libxi":%s,"enabled":%s}\n' \
             "$VERSION" \
             "$lib_path" \
             "$lib_exists" \
+            "$has_libx11" \
             "$has_libxi" \
             "$([ "${SDL_X11_WHEEL_FIX:-1}" = "0" ] && printf 'false' || printf 'true')"
     else
         printf 'sdl-x11-wheel-fix %s\n' "$VERSION"
-        printf '  library:         %s\n' "${lib_path:-<not found>}"
-        printf '  exists:          %s\n' "$lib_exists"
-        printf '  DT_NEEDED libXi: %s\n' "$has_libxi"
+        printf '  library:          %s\n' "${lib_path:-<not found>}"
+        printf '  exists:           %s\n' "$lib_exists"
+        printf '  DT_NEEDED libX11: %s\n' "$has_libx11"
+        printf '  DT_NEEDED libXi:  %s\n' "$has_libxi"
     fi
 
     if [ "$lib_exists" = "true" ]; then

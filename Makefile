@@ -5,7 +5,7 @@ BINDIR ?= $(PREFIX)/bin
 
 CFLAGS ?= -O2 -Wall -Wextra
 SHIM_CFLAGS := -shared -fPIC -fvisibility=hidden -pthread $(CFLAGS)
-SHIM_LDFLAGS := -ldl -Wl,--no-as-needed -lXi
+SHIM_LDFLAGS := -ldl -Wl,--no-as-needed -lX11 -lXi
 
 BUILD_DIR := build
 TARGET := $(BUILD_DIR)/libx11_wheel_fix.so
